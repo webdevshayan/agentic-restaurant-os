@@ -1,0 +1,22 @@
+node_modules/
+.next/
+out/
+build/
+
+# local databases (generated, never committed)
+prisma/dev.db
+prisma/dev.db-journal
+*.db
+*.db-journal
+
+# env
+.env
+.env.*
+!.env.example
+
+# misc
+npm-debug.log*
+yarn-error.log
+.DS_Store
+*.tsbuildinfo
+next-env.d.ts

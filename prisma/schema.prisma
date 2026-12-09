@@ -1,0 +1,202 @@
+// Agentic Restaurant OS — Prisma schema (SQLite)
+// Money is stored as Float (SQLite has no Decimal); rounding is applied at write time.
+// Statuses are plain strings validated in code (SQLite-safe, no enums).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = "file:./dev.db"
+}
+
+// ---------------------------------------------------------------------------
+// Menu
+// ---------------------------------------------------------------------------
+
+model Category {
+  id        String     @id @default(cuid())
+  name      String     @unique
+  sortOrder Int        @default(0)
+  items     MenuItem[]
+}
+
+model MenuItem {
+  id          String       @id @default(cuid())
+  categoryId  String
+  category    Category     @relation(fields: [categoryId], references: [id])
+  name        String
+  description String
+  price       Float
+  cost        Float
+  isAvailable Boolean      @default(true)
+  createdAt   DateTime     @default(now())
+  recipe      RecipeItem[]
+  orderItems  OrderItem[]
+}
+
+// ---------------------------------------------------------------------------
+// Tables & reservations
+// ---------------------------------------------------------------------------
+
+model RestaurantTable {
+  id           String        @id @default(cuid())
+  name         String        @unique
+  seats        Int
+  zone         String
+  status       String        @default("available") // available | occupied | reserved | cleaning
+  reservations Reservation[]
+  orders       Order[]
+}
+
+model Reservation {
+  id        String           @id @default(cuid())
+  code      String           @unique
+  name      String
+  phone     String
+  partySize Int
+  dateTime  DateTime
+  status    String           @default("confirmed") // confirmed | seated | completed | cancelled | no_show
+  tableId   String?
+  table     RestaurantTable? @relation(fields: [tableId], references: [id])
+  notes     String?
+  createdAt DateTime         @default(now())
+}
+
+// ---------------------------------------------------------------------------
+// Orders + KOT + billing
+// ---------------------------------------------------------------------------
+
+model Order {
+  id            String           @id @default(cuid())
+  code          String           @unique
+  type          String           @default("takeout") // dine_in | takeout
+  status        String           @default("placed") // placed | preparing | ready | served | completed | cancelled
+  tableId       String?
+  table         RestaurantTable? @relation(fields: [tableId], references: [id])
+  customerName  String?
+  subtotal      Float            @default(0)
+  taxRate       Float            @default(0.08)
+  tax           Float            @default(0)
+  total         Float            @default(0)
+  paymentStatus String           @default("unpaid") // unpaid | paid
+  paymentMethod String?
+  createdAt     DateTime         @default(now())
+  servedAt      DateTime?
+  items         OrderItem[]
+  kots          Kot[]
+}
+
+model OrderItem {
+  id         String    @id @default(cuid())
+  orderId    String
+  order      Order     @relation(fields: [orderId], references: [id])
+  menuItemId String
+  menuItem   MenuItem  @relation(fields: [menuItemId], references: [id])
+  name       String
+  qty        Int
+  unitPrice  Float
+  lineTotal  Float
+  notes      String?
+}
+
+model Kot {
+  id        String    @id @default(cuid())
+  orderId   String
+  order     Order     @relation(fields: [orderId], references: [id])
+  ticketNo  String    @unique
+  status    String    @default("placed") // placed | preparing | ready | served
+  createdAt DateTime  @default(now())
+  readyAt   DateTime?
+  servedAt  DateTime?
+}
+
+// ---------------------------------------------------------------------------
+// Inventory + recipes
+// ---------------------------------------------------------------------------
+
+model InventoryItem {
+  id            String       @id @default(cuid())
+  name          String       @unique
+  unit          String // kg | g | L | pcs | bottle
+  stockQty      Float
+  parLevel      Float
+  reorderPoint  Float
+  leadTimeDays  Int          @default(2)
+  costPerUnit   Float
+  updatedAt     DateTime     @updatedAt
+  recipeItems   RecipeItem[]
+  tasks         Task[]
+}
+
+model RecipeItem {
+  id              String        @id @default(cuid())
+  menuItemId      String
+  menuItem        MenuItem      @relation(fields: [menuItemId], references: [id])
+  inventoryItemId String
+  inventoryItem   InventoryItem @relation(fields: [inventoryItemId], references: [id])
+  qtyPerServing   Float
+
+  @@unique([menuItemId, inventoryItemId])
+}
+
+// ---------------------------------------------------------------------------
+// Staff, shifts, tasks
+// ---------------------------------------------------------------------------
+
+model Staff {
+  id     String  @id @default(cuid())
+  name   String
+  role   String // owner | manager | chef | cook | server | host
+  phone  String?
+  active Boolean @default(true)
+  shifts Shift[]
+  tasks  Task[]
+}
+
+model Shift {
+  id      String   @id @default(cuid())
+  staffId String
+  staff   Staff    @relation(fields: [staffId], references: [id])
+  start   DateTime
+  end     DateTime
+  zone    String?
+  status  String   @default("scheduled") // scheduled | completed | absent
+}
+
+model Task {
+  id              String         @id @default(cuid())
+  title           String
+  description     String?
+  priority        String         @default("normal") // low | normal | high | urgent
+  status          String         @default("open") // open | in_progress | done
+  assigneeId      String?
+  assignee        Staff?         @relation(fields: [assigneeId], references: [id])
+  source          String         @default("manual") // manual | system | agent
+  inventoryItemId String?
+  inventoryItem   InventoryItem? @relation(fields: [inventoryItemId], references: [id])
+  createdAt       DateTime       @default(now())
+  completedAt     DateTime?
+}
+
+// ---------------------------------------------------------------------------
+// Agentic layer + reviews
+// ---------------------------------------------------------------------------
+
+model AgentRun {
+  id        String   @id @default(cuid())
+  agent     String
+  input     String // JSON string of the trigger payload
+  output    String // JSON string of the agent result
+  createdAt DateTime @default(now())
+}
+
+model Review {
+  id           String   @id @default(cuid())
+  customerName String
+  rating       Int // 1..5
+  comment      String
+  response     String?
+  createdAt    DateTime @default(now())
+}
