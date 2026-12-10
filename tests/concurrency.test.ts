@@ -231,7 +231,7 @@ test("order: concurrent status transitions CAS — one winner, stale write 409",
   }
 });
 
-test("order: cancelled-vs-preparing race admits exactly one writer", async () => {
+test("order: cancelled-vs-preparing race stays legal and deterministic", async () => {
   const order = await db.order.create({
     data: { code: `ORD-C${runId}D`, type: "takeout", status: "placed" },
   });
@@ -248,16 +248,17 @@ test("order: cancelled-vs-preparing race admits exactly one writer", async () =>
       ),
     ]);
 
-    const winners = statuses.filter((s) => s === 200);
-    assert.equal(
-      winners.length,
-      1,
-      `exactly one of cancelled/preparing may win, got ${statuses}`,
-    );
+    // Contract: no 5xx, at least one writer wins, and the final state is
+    // always the cancel. If "preparing" lands first, "cancelled" is still
+    // legal from preparing, so the race resolves to the same terminal state
+    // either way — placed -> preparing -> cancelled or placed -> cancelled.
+    assert.equal(statuses.filter((s) => s >= 500).length, 0);
+    assert.ok(statuses.includes(200), `at least one writer wins, got ${statuses}`);
     const after = await db.order.findUnique({ where: { id: order.id } });
-    assert.ok(
-      after?.status === "cancelled" || after?.status === "preparing",
-      `final status must be one of the racing writes, got ${after?.status}`,
+    assert.equal(
+      after?.status,
+      "cancelled",
+      `the race must always terminate in cancelled, got ${after?.status}`,
     );
   } finally {
     await db.order.delete({ where: { id: order.id } });
