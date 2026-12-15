@@ -106,6 +106,22 @@ export class AiError extends Error {
   }
 }
 
+
+// One silent retry absorbs the free tier's most common failure: the
+// auto-router landing on a momentarily rate-limited provider. A second
+// attempt re-rolls the provider choice; only a repeat failure surfaces.
+async function postOnce(body: string, apiKey: string, signal: AbortSignal): Promise<Response> {
+  return fetch(`${GATEWAY}/chat/completions`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body,
+    signal,
+  });
+}
+
 /**
  * runCompletion posts one chat completion to the gateway with the caller's
  * key and returns the assistant text. Provider 401/403 map to a 402 envelope,
@@ -121,27 +137,38 @@ export async function runCompletion(opts: {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 30_000);
 
+  const requestBody = JSON.stringify({
+    model: opts.model,
+    max_tokens: opts.maxTokens ?? 900,
+    // Reasoning models: keep the thinking off the wire and out of the reply —
+    // the brief is the answer, not the monologue.
+    reasoning: { exclude: true },
+    messages: [
+      { role: "system", content: opts.system },
+      { role: "user", content: opts.user },
+    ],
+  });
+
   let resp: Response;
-  try {
-    resp = await fetch(`${GATEWAY}/chat/completions`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${opts.apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: opts.model,
-        max_tokens: opts.maxTokens ?? 600,
-        messages: [
-          { role: "system", content: opts.system },
-          { role: "user", content: opts.user },
-        ],
-      }),
-      signal: controller.signal,
-    });
-  } catch {
-    clearTimeout(timeout);
-    throw new AiError(502, "provider_unavailable", "LLM provider unreachable.");
+  for (let attempt = 0; ; attempt++) {
+    try {
+      resp = await postOnce(requestBody, opts.apiKey, controller.signal);
+    } catch {
+      if (attempt < 1) {
+        await new Promise((r) => setTimeout(r, 900));
+        continue;
+      }
+      clearTimeout(timeout);
+      throw new AiError(502, "provider_unavailable", "LLM provider unreachable.");
+    }
+
+    if (resp.status >= 500 && attempt < 1) {
+      // Drain the failed body so the socket frees, then re-roll the router.
+      await resp.text().catch(() => "");
+      await new Promise((r) => setTimeout(r, 900));
+      continue;
+    }
+    break;
   }
   clearTimeout(timeout);
 
@@ -160,7 +187,7 @@ export async function runCompletion(opts: {
   }
 
   let parsed: {
-    choices?: Array<{ message?: { content?: string } }>;
+    choices?: Array<{ message?: { content?: string; reasoning?: string } }>;
   };
   try {
     parsed = JSON.parse(bodyText);
@@ -168,6 +195,9 @@ export async function runCompletion(opts: {
     throw new AiError(502, "provider_unavailable", "Provider reply unparsable.");
   }
 
+  // A reasoning model that spent its whole budget thinking returns an empty
+  // content field — surface a clean provider error (the UI retries) instead
+  // of leaking the model's internal monologue into the brief.
   const content = parsed.choices?.[0]?.message?.content;
   if (typeof content !== "string" || content.trim() === "") {
     throw new AiError(502, "provider_unavailable", "Provider returned no content.");
