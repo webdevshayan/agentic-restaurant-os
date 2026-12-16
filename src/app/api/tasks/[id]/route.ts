@@ -4,10 +4,11 @@ import { TASK_STATUSES } from "@/lib/status";
 
 export const dynamic = "force-dynamic";
 
-type Params = { params: { id: string } };
+type Params = { params: Promise<{ id: string }> };
 
 /** Complete / reassign / reopen tasks. */
 export async function PATCH(request: Request, { params }: Params) {
+  const { id } = await params;
   try {
     const body = (await request.json()) as {
       status?: string;
@@ -35,7 +36,7 @@ export async function PATCH(request: Request, { params }: Params) {
     }
 
     const task = await db.task.update({
-      where: { id: params.id },
+      where: { id: id },
       data,
       include: {
         assignee: { select: { id: true, name: true, role: true } },

@@ -4,7 +4,7 @@ import { KOT_FLOW } from "@/lib/status";
 
 export const dynamic = "force-dynamic";
 
-type Params = { params: { id: string } };
+type Params = { params: Promise<{ id: string }> };
 
 /**
  * KOT status transition — must move exactly one step forward:
@@ -12,6 +12,7 @@ type Params = { params: { id: string } };
  * Serving a dine-in KOT frees its table into "cleaning".
  */
 export async function PATCH(request: Request, { params }: Params) {
+  const { id } = await params;
   try {
     const body = (await request.json()) as { status?: string };
     const next = body.status;
@@ -20,7 +21,7 @@ export async function PATCH(request: Request, { params }: Params) {
     }
 
     const kot = await db.kot.findUnique({
-      where: { id: params.id },
+      where: { id: id },
       include: { order: true },
     });
     if (!kot) return bad("Ticket not found.", 404);

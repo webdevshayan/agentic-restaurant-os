@@ -4,10 +4,11 @@ import { ORDER_STATUSES } from "@/lib/status";
 
 export const dynamic = "force-dynamic";
 
-type Params = { params: { id: string } };
+type Params = { params: Promise<{ id: string }> };
 
 /** Update order status and/or payment (billing). */
 export async function PATCH(request: Request, { params }: Params) {
+  const { id } = await params;
   try {
     const body = (await request.json()) as {
       status?: string;
@@ -43,7 +44,7 @@ export async function PATCH(request: Request, { params }: Params) {
     }
 
     const order = await db.order.update({
-      where: { id: params.id },
+      where: { id: id },
       data,
       include: { items: true, table: { select: { name: true } } },
     });

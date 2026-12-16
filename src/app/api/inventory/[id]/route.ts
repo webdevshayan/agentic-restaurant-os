@@ -3,10 +3,11 @@ import { ok, bad, handleError } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
 
-type Params = { params: { id: string } };
+type Params = { params: Promise<{ id: string }> };
 
 /** Receive stock (delivery) — set an absolute quantity. */
 export async function PATCH(request: Request, { params }: Params) {
+  const { id } = await params;
   try {
     const body = (await request.json()) as { stockQty?: number };
     const stockQty = Number(body.stockQty);
@@ -14,7 +15,7 @@ export async function PATCH(request: Request, { params }: Params) {
       return bad("stockQty must be a non-negative number.");
     }
     const item = await db.inventoryItem.update({
-      where: { id: params.id },
+      where: { id: id },
       data: { stockQty: Math.round(stockQty * 1000) / 1000 },
     });
     return ok({ item });
