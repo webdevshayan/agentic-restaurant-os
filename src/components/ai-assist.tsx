@@ -68,12 +68,23 @@ export function AiSettings({ open, onClose }: { open: boolean; onClose: () => vo
   const [picked, setPicked] = useState("");
   const [modelsFailed, setModelsFailed] = useState(false);
 
+  // Reset the panel state each time it opens. Next 15's react-hooks rule bans
+  // synchronous setState inside an effect, so the reset uses the
+  // React-endorsed "adjust state during render from a previous render"
+  // pattern and the effect keeps only the async model-catalog fetch.
+  const [prevOpen, setPrevOpen] = useState(open);
+  if (prevOpen !== open) {
+    setPrevOpen(open);
+    if (open) {
+      setDraft("");
+      setVisible(false);
+      setSaved(getLlmKey() !== "");
+      setPicked(getLlmModel());
+    }
+  }
+
   useEffect(() => {
     if (!open) return;
-    setDraft("");
-    setVisible(false);
-    setSaved(getLlmKey() !== "");
-    setPicked(getLlmModel());
     fetch("/api/ai/models")
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error("catalog"))))
       .then((d: { models: FreeModel[]; default: string }) => {

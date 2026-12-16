@@ -29,9 +29,14 @@ export function SiteHeader() {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
 
-  useEffect(() => {
+  // Close the mobile menu on navigation. Next 15's react-hooks rule bans the
+  // old reset-in-effect shape, so this uses the React-endorsed
+  // "adjust state during render from a previous render" pattern instead.
+  const [prevPathname, setPrevPathname] = useState(pathname);
+  if (prevPathname !== pathname) {
+    setPrevPathname(pathname);
     setOpen(false);
-  }, [pathname]);
+  }
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

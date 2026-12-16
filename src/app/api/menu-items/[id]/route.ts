@@ -3,10 +3,11 @@ import { ok, bad, handleError } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
 
-type Params = { params: { id: string } };
+type Params = { params: Promise<{ id: string }> };
 
 /** Menu management: update price and/or availability of an item. */
 export async function PATCH(request: Request, { params }: Params) {
+  const { id } = await params;
   try {
     const body = (await request.json()) as {
       price?: number;
@@ -30,7 +31,7 @@ export async function PATCH(request: Request, { params }: Params) {
     }
 
     const item = await db.menuItem.update({
-      where: { id: params.id },
+      where: { id: id },
       data,
     });
     return ok({ item });

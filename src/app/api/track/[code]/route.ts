@@ -3,12 +3,13 @@ import { ok, bad, handleError } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
 
-type Params = { params: { code: string } };
+type Params = { params: Promise<{ code: string }> };
 
 /** Live tracking for guest-facing order or reservation codes. */
 export async function GET(_request: Request, { params }: Params) {
+  const { code: rawCode } = await params;
   try {
-    const code = decodeURIComponent(params.code).toUpperCase();
+    const code = decodeURIComponent(rawCode).toUpperCase();
 
     if (code.startsWith("ORD-")) {
       const order = await db.order.findUnique({

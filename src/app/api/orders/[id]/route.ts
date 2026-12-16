@@ -4,7 +4,7 @@ import { ORDER_STATUSES } from "@/lib/status";
 
 export const dynamic = "force-dynamic";
 
-type Params = { params: { id: string } };
+type Params = { params: Promise<{ id: string }> };
 
 /**
  * Legal status transitions — compare-and-swap (issue #2): a status write
@@ -26,6 +26,7 @@ const ORDER_TRANSITIONS: Record<string, string[]> = {
 
 /** Update order status and/or payment (billing). */
 export async function PATCH(request: Request, { params }: Params) {
+  const { id } = await params;
   try {
     const body = (await request.json()) as {
       status?: string;
@@ -71,11 +72,11 @@ export async function PATCH(request: Request, { params }: Params) {
     if (allowedFrom) {
       // CAS: zero rows matched means the order moved on (or does not exist).
       const cas = await db.order.updateMany({
-        where: { id: params.id, status: { in: allowedFrom } },
+        where: { id: id, status: { in: allowedFrom } },
         data,
       });
       if (cas.count === 0) {
-        const current = await db.order.findUnique({ where: { id: params.id } });
+        const current = await db.order.findUnique({ where: { id: id } });
         return bad(
           current
             ? `Stale transition: order is "${current.status}"; "${data.status}" must come from ${allowedFrom.join(" | ")}.`
@@ -84,14 +85,14 @@ export async function PATCH(request: Request, { params }: Params) {
         );
       }
       const updated = await db.order.findUnique({
-        where: { id: params.id },
+        where: { id: id },
         include: { items: true, table: { select: { name: true } } },
       });
       return ok({ order: updated });
     }
 
     const order = await db.order.update({
-      where: { id: params.id },
+      where: { id: id },
       data,
       include: { items: true, table: { select: { name: true } } },
     });
