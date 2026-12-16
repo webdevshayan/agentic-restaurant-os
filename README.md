@@ -123,6 +123,50 @@ JSON, `createdAt`). Trigger via UI buttons or `POST /api/agent/run`.
 | POST   | `/api/agent/run`             | **Run an agent** (`{ "agent": "demand-forecast" }`), logs AgentRun |
 | GET    | `/api/agent/runs`            | Run log (`?limit=50`)                                              |
 
+## API authentication (issue #9)
+
+The `/api` surface is deny-by-default behind a bearer-token gate
+(`src/middleware.ts`, decision logic in `src/lib/api-auth.ts`, contract
+tests in `tests/auth.test.ts`).
+
+**Configuration (server environment):**
+
+| Variable | Gates | Effect when unset |
+| --- | --- | --- |
+| `API_OWNER_TOKEN` | owner surfaces: `/api/dashboard`, `/api/agents`, `/api/agent/run`, `/api/agent/runs`, `/api/staff` | surface answers **503** (disabled) |
+| `API_STAFF_TOKEN` | operational surfaces: kot, orders reads/patches, reservations reads/patches, tasks, shifts, inventory, menu-items, reviews, table patches | surface answers **503** (disabled) |
+| `AGENT_RUN_MAX_PER_HOUR` | sliding-window limit on `POST /api/agent/run` (default 12) | default applies |
+| `AGENT_RUN_DB_CAP_PER_HOUR` | hard hourly cap on `AgentRun` rows, measured from the DB (default 60) | default applies |
+
+Rules:
+
+- **Public (no credential):** exactly what the three public portals call —
+  `GET /api/health`, `GET /api/track/[code]`, `GET /api/menu`,
+  `GET /api/tables`, `POST /api/orders`, `POST /api/reservations`.
+  Everything else under `/api/*` requires a bearer token; unknown routes
+  are owner-gated (deny-by-default).
+- The owner token satisfies staff gates too (owner ≥ staff). A staff token
+  on an owner surface answers **403**; a missing/invalid token answers
+  **401**; an unset required token answers **503** — never open access.
+- Token comparison is constant-time (`src/lib/api-auth.ts`).
+
+```bash
+# owner surfaces
+curl -H "Authorization: Bearer $API_OWNER_TOKEN" https://<host>/api/dashboard
+# agent runs (rate-limited + row-capped)
+curl -X POST -H "Authorization: Bearer $API_OWNER_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"agent":"demand-forecast"}' https://<host>/api/agent/run
+# staff surfaces
+curl -H "Authorization: Bearer $API_STAFF_TOKEN" https://<host>/api/kot
+```
+
+**Note:** the browser dashboards (`/dashboard`, `/manage`, `/kitchen`,
+`/staff`, `/agents`) call these APIs from the browser and do not send
+credentials yet — until a token-capable client ships (follow-up), they
+answer 401/503 by design. The public portals (`/menu`, `/reserve`,
+`/track`) are unaffected.
+
 ## Data model (prisma/schema.prisma)
 
 `Category`, `MenuItem`, `RestaurantTable`, `Reservation`, `Order`, `OrderItem`,
