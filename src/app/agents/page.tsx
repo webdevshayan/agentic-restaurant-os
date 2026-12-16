@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useState } from "react";
-import { Loader2, Play, RefreshCw, Sparkles, CheckCircle2 } from "lucide-react";
+import { Loader2, Play, RefreshCw, Sparkles, CheckCircle2, Settings2 } from "lucide-react";
 import {
   Badge,
   Button,
@@ -13,6 +13,7 @@ import {
 } from "@/components/ui";
 import { timeAgo, dateTimeLabel } from "@/lib/format";
 import { cn } from "@/lib/status";
+import { AiBrief, AiSettings } from "@/components/ai-assist";
 
 interface AgentDef {
   id: string;
@@ -46,6 +47,7 @@ export default function AgentsPage() {
   const [results, setResults] = useState<Record<string, RunResult>>({});
   const [expandedRun, setExpandedRun] = useState<string | null>(null);
   const [expandedResult, setExpandedResult] = useState<string | null>(null);
+  const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -106,14 +108,23 @@ export default function AgentsPage() {
             <Sparkles className="h-7 w-7" aria-hidden /> Agents
           </h1>
           <p className="mt-1 max-w-2xl text-sm text-stone-600">
-            Five deterministic agents over live database state. No external AI,
-            no API keys — every run is logged to the AgentRun table.
+            Five deterministic agents over live database state — every run is
+            logged to the AgentRun table. Optional AI briefs on top: bring your
+            own OpenRouter key (free models only) and the model narrates the
+            real run output, never invented numbers.
           </p>
         </div>
-        <Button variant="secondary" onClick={load}>
-          <RefreshCw className="h-4 w-4" aria-hidden /> Refresh log
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button variant="secondary" onClick={() => setAiSettingsOpen(true)}>
+            <Settings2 className="h-4 w-4" aria-hidden /> AI Settings
+          </Button>
+          <Button variant="secondary" onClick={load}>
+            <RefreshCw className="h-4 w-4" aria-hidden /> Refresh log
+          </Button>
+        </div>
       </header>
+
+      <AiSettings open={aiSettingsOpen} onClose={() => setAiSettingsOpen(false)} />
 
       {error ? (
         <div className="mb-4">
@@ -186,6 +197,7 @@ export default function AgentsPage() {
                     </>
                   )}
                 </Button>
+                <AiBrief agentId={agent.id} />
               </div>
             </Card>
           );

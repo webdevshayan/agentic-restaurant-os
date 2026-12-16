@@ -1,6 +1,14 @@
 /**
  * Reservation service — validates the booking, auto-assigns the tightest
  * table that fits the party (no +/- 90 min overlap), and issues a code.
+ *
+ * Concurrency (issue #2): the overlap check and the insert run inside ONE
+ * interactive transaction behind a process-level write mutex, so the
+ * check-then-write sequence is serializable. Two concurrent creates can no
+ * longer both observe an empty slot and double-book the same table.
+ * SQLite permits exactly one writer at a time — the mutex matches that
+ * engine model and additionally avoids SQLITE_BUSY contention when
+ * parallel POST /api/reservations requests arrive.
  */
 
 import { db } from "./db";
@@ -15,6 +23,19 @@ export class ReservationError extends Error {
 }
 
 const BUFFER_MIN = 90;
+
+// Process-level write mutex: reservation inserts are serialized through one
+// promise chain. The chain never rejects — a failed write must not poison
+// the writers queued behind it.
+let reservationWriteQueue: Promise<unknown> = Promise.resolve();
+function serializedWrite<T>(fn: () => Promise<T>): Promise<T> {
+  const run = reservationWriteQueue.then(fn, fn);
+  reservationWriteQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
 
 export async function createReservation(input: {
   name?: unknown;
@@ -54,44 +75,50 @@ export async function createReservation(input: {
     throw new ReservationError("Reservations can be at most 60 days ahead.");
   }
 
-  // Tightest fit: smallest table with enough seats and no overlapping booking.
-  const candidates = await db.restaurantTable.findMany({
-    where: { seats: { gte: partySize } },
-    orderBy: { seats: "asc" },
-  });
+  const reservation = await serializedWrite(() =>
+    db.$transaction(async (tx) => {
+      // Tightest fit: smallest table with enough seats and no overlapping
+      // booking — re-checked against the SAME transaction that inserts, so
+      // a committed booking cannot slip in between the check and the write.
+      const candidates = await tx.restaurantTable.findMany({
+        where: { seats: { gte: partySize } },
+        orderBy: { seats: "asc" },
+      });
 
-  let tableId: string | null = null;
-  for (const table of candidates) {
-    const overlap = await db.reservation.count({
-      where: {
-        tableId: table.id,
-        status: { in: ["confirmed", "seated"] },
-        dateTime: {
-          gte: new Date(dateTime.getTime() - BUFFER_MIN * 60000),
-          lte: new Date(dateTime.getTime() + BUFFER_MIN * 60000),
+      let tableId: string | null = null;
+      for (const table of candidates) {
+        const overlap = await tx.reservation.count({
+          where: {
+            tableId: table.id,
+            status: { in: ["confirmed", "seated"] },
+            dateTime: {
+              gte: new Date(dateTime.getTime() - BUFFER_MIN * 60000),
+              lte: new Date(dateTime.getTime() + BUFFER_MIN * 60000),
+            },
+          },
+        });
+        if (overlap === 0) {
+          tableId = table.id;
+          break;
+        }
+      }
+
+      const code = await generateCode("RES", tx);
+      return tx.reservation.create({
+        data: {
+          code,
+          name,
+          phone,
+          partySize,
+          dateTime,
+          status: "confirmed",
+          tableId,
+          notes,
         },
-      },
-    });
-    if (overlap === 0) {
-      tableId = table.id;
-      break;
-    }
-  }
-
-  const code = await generateCode("RES");
-  const reservation = await db.reservation.create({
-    data: {
-      code,
-      name,
-      phone,
-      partySize,
-      dateTime,
-      status: "confirmed",
-      tableId,
-      notes,
-    },
-    include: { table: true },
-  });
+        include: { table: true },
+      });
+    }),
+  );
 
   return reservation;
 }
