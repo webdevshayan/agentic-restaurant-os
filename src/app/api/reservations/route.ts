@@ -1,8 +1,23 @@
 import { db } from "@/lib/db";
-import { ok, handleError } from "@/lib/api";
+import { ok, bad, handleError } from "@/lib/api";
 import { createReservation, ReservationError } from "@/lib/reservations";
+import { SlidingWindowLimiter, positiveIntEnv } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
+
+/**
+ * Public write rate limit (issue #3): POST /api/reservations is the public
+ * booking surface - unbounded writes flood the table and burn the overlap
+ * scan. Per-process sliding window (the /api/agent/run pattern), checked
+ * BEFORE validation so rejected garbage counts against the window. Own
+ * bucket, independent of the orders limiter. Single-process deployment
+ * (SQLite); multi-process needs a shared store, out of scope here.
+ */
+const RESERVATION_MAX_PER_MINUTE = positiveIntEnv(
+  process.env.PUBLIC_RESERVATION_MAX_PER_MINUTE,
+  10,
+);
+const RESERVATION_LIMITER = new SlidingWindowLimiter(RESERVATION_MAX_PER_MINUTE, 60 * 1000);
 
 /** Staff view: upcoming reservations. ?days=7 limits the horizon. */
 export async function GET(request: Request) {
@@ -25,6 +40,12 @@ export async function GET(request: Request) {
 /** Public booking — returns a reservation code. */
 export async function POST(request: Request) {
   try {
+    if (!RESERVATION_LIMITER.tryAcquire()) {
+      return bad(
+        `Reservation rate limit exceeded (${RESERVATION_MAX_PER_MINUTE} bookings per minute, per process). Retry shortly.`,
+        429,
+      );
+    }
     const body = await request.json();
     const reservation = await createReservation(body);
     return ok(
