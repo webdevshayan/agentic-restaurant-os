@@ -17,6 +17,8 @@ import { NextResponse } from "next/server";
 import { AGENT_IDS } from "@/lib/agent-catalog";
 import { runAgent } from "@/lib/agents";
 import { AiError, assertFreeModel, resolveModel, runCompletion } from "@/lib/ai";
+import { checkAccess } from "@/lib/api-auth";
+import { bad } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +30,31 @@ interface AssistBody {
 }
 
 export async function POST(request: Request) {
+  // Owner gate re-checked here in addition to middleware (the agent/run
+  // dispatcher pattern, issue #3): this route dispatches external model
+  // calls under the caller's key and runs agents over live data, so the
+  // route itself is the wall - the credential layer must answer before the
+  // BYOK layer, never after it.
+  const access = checkAccess(
+    "POST",
+    "/api/ai/assist",
+    request.headers.get("authorization"),
+    {
+      ownerToken: process.env.API_OWNER_TOKEN,
+      staffToken: process.env.API_STAFF_TOKEN,
+    },
+  );
+  if (!access.allowed) {
+    return bad(
+      access.status === 503
+        ? "The AI assist surface is disabled: API_OWNER_TOKEN is not configured on the server."
+        : access.status === 403
+          ? "Owner credential required for the AI assist surface."
+          : "Missing or invalid bearer token.",
+      access.status,
+    );
+  }
+
   const apiKey = request.headers.get("x-llm-api-key")?.trim() ?? "";
   if (apiKey === "") {
     return NextResponse.json({ error: "byok_key_required" }, { status: 401 });
