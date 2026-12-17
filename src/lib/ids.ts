@@ -1,12 +1,21 @@
+import { randomInt } from "node:crypto";
+
 import { db } from "./db";
 import type { Prisma } from "@prisma/client";
 
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no ambiguous chars
 
+/**
+ * Cryptographic suffix (issue #3): the guest-facing code IS the bearer
+ * credential for the public track portal, so it must be unguessable.
+ * Math.random is V8's xorshift128+ - its internal state is recoverable
+ * from a couple of observed outputs, making PRNG-derived codes enumerable.
+ * randomInt is OS-seeded CSPRNG; no bias with an exclusive upper bound.
+ */
 function randomSuffix(length: number): string {
   let out = "";
   for (let i = 0; i < length; i++) {
-    out += ALPHABET[Math.floor(Math.random() * ALPHABET.length)];
+    out += ALPHABET[randomInt(0, ALPHABET.length)];
   }
   return out;
 }
